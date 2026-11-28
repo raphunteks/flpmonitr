@@ -58,7 +58,7 @@ export function PortfolioTab({
             </span>
           </div>
 
-          <div className="divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="divide-y divide-line">
             {holdings.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted">
                 Belum ada aset aktif yang dipegang di akun FLOP ini.
@@ -152,7 +152,7 @@ export function PortfolioTab({
             </h2>
           </div>
 
-          <div className="max-h-[320px] overflow-y-auto divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="max-h-[320px] overflow-y-auto divide-y divide-line">
             {history.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted">
                 Belum ada riwayat transaksi.
@@ -204,7 +204,7 @@ export function PortfolioTab({
               Berita Pasar Live
             </h2>
           </div>
-          <div className="max-h-[260px] overflow-y-auto divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="max-h-[260px] overflow-y-auto divide-y divide-line">
             {news.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted">
                 Belum ada berita pasar dari server saat ini.
@@ -246,7 +246,7 @@ export function PortfolioTab({
               Top 10 Sultan Trader
             </h2>
           </div>
-          <div className="divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="divide-y divide-line">
             {sultanBoard.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted">
                 Papan peringkat belum tersedia.

@@ -113,7 +113,7 @@ export function PublicSignalsView({ token }: { token: string }) {
                     Berita Pasar Live
                   </h2>
                 </div>
-                <div className="grid grid-cols-1 divide-y divide-[oklch(0.24_0.01_250)] sm:grid-cols-2 sm:divide-y-0">
+                <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-y-0">
                   {data.news.slice(0, 6).map((b, i) => (
                     <div key={i} className="flex items-start gap-2 px-4 py-3 text-xs">
                       {b.a > 0 ? (

@@ -116,7 +116,7 @@ export function OverviewTab({
               Ringkasan Saldo & Bot
             </h2>
 
-            <div className="mt-3 divide-y divide-[oklch(0.24_0.01_250)]">
+            <div className="mt-3 divide-y divide-line">
               <div className="flex items-center justify-between py-2.5">
                 <span className="flex items-center gap-2 text-xs text-muted">
                   <Wallet className="h-3.5 w-3.5 text-info" />

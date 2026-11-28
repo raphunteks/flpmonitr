@@ -150,7 +150,7 @@ export function RadarTab({
             )}
           </div>
 
-          <div className="max-h-[480px] overflow-y-auto divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="max-h-[480px] overflow-y-auto divide-y divide-line">
             {filtered.length === 0 ? (
               <div className="px-4 py-10 text-center text-xs text-muted">
                 Belum ada data pasar untuk filter ini.

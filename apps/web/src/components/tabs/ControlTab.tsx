@@ -364,7 +364,7 @@ export function ControlTab({
             </span>
           </div>
 
-          <div className="max-h-[260px] overflow-y-auto divide-y divide-[oklch(0.24_0.01_250)]">
+          <div className="max-h-[260px] overflow-y-auto divide-y divide-line">
             {pendingCommands.map((cmd) => (
               <div
                 key={cmd.id}
