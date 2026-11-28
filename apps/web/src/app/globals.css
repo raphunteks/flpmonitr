@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: oklch(0.14 0.008 250);
+  --surface-1: oklch(0.175 0.009 250);
+  --surface-2: oklch(0.215 0.01 250);
+  --border: oklch(0.285 0.012 250);
+  --ink: oklch(0.95 0.006 250);
+  --muted: oklch(0.68 0.01 250);
+
+  /* Acid Lime signature accent (<=10% surface usage) */
+  --accent: oklch(0.84 0.17 132);
+  --accent-ink: oklch(0.15 0.02 132);
+
+  /* Semantic market palette */
+  --profit: oklch(0.76 0.165 152);
+  --loss: oklch(0.66 0.205 24);
+  --warn: oklch(0.8 0.15 78);
+  --info: oklch(0.75 0.12 232);
+
+  /* Chart tokens */
+  --chart-1: oklch(0.84 0.17 132);
+  --chart-2: oklch(0.76 0.165 152);
+  --chart-3: oklch(0.75 0.12 232);
+  --chart-grid: oklch(0.26 0.01 250);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--ink);
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: oklch(0.84 0.17 132 / 0.25);
+    color: var(--ink);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--bg);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: oklch(0.38 0.014 250);
+  }
+}
+
+.num {
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  background-color: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.hairline-row {
+  border-bottom: 1px solid oklch(0.24 0.01 250);
+}
+
+.hairline-row:last-child {
+  border-bottom: none;
+}
+
+@keyframes pulse-live {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.live-dot {
+  animation: pulse-live 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}

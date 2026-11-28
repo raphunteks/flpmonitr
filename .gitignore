@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js & build
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment secrets (NEVER commit real credentials!)
+.env
+.env.*
+!.env.example
+
+# Vercel & OS
+.vercel
+.DS_Store
+*.log
