@@ -1,8 +1,16 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { formatRp, type EquityPoint } from "@flop/shared";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { formatRp, type EquityPoint, type KpiSnapshot } from "@flop/shared";
 import {
   ChartContainer,
   ChartTooltip,
@@ -11,8 +19,9 @@ import {
 } from "@/components/ui/chart";
 import { cn } from "@/lib/utils";
 
-type MetricKey = "totalVal" | "netProfit" | "saldo";
+type MetricKey = "totalVal" | "netProfit" | "assetVal" | "saldo";
 type RangeKey = "1H" | "6H" | "24H";
+type ChartMode = "area" | "line";
 
 const METRIC_META: Record<
   MetricKey,
@@ -28,9 +37,14 @@ const METRIC_META: Record<
     color: "var(--chart-2)",
     strokeId: "eqNetGrad",
   },
+  assetVal: {
+    label: "Nilai Aset",
+    color: "var(--chart-3)",
+    strokeId: "eqAssetGrad",
+  },
   saldo: {
     label: "Tunai FLOP",
-    color: "var(--chart-3)",
+    color: "var(--warn)",
     strokeId: "eqSaldoGrad",
   },
 };
@@ -38,7 +52,8 @@ const METRIC_META: Record<
 const chartConfig: ChartConfig = {
   totalVal: { label: "Total Aset", color: "var(--chart-1)" },
   netProfit: { label: "Untung Bersih", color: "var(--chart-2)" },
-  saldo: { label: "Tunai FLOP", color: "var(--chart-3)" },
+  assetVal: { label: "Nilai Aset", color: "var(--chart-3)" },
+  saldo: { label: "Tunai FLOP", color: "var(--warn)" },
 };
 
 function formatClock(ts: number): string {
@@ -52,30 +67,69 @@ function formatClock(ts: number): string {
 
 export function EquityChart({
   points,
+  liveKpi,
   masked,
 }: {
   points: EquityPoint[];
+  liveKpi?: KpiSnapshot;
   masked: boolean;
 }) {
   const [metric, setMetric] = useState<MetricKey>("totalVal");
   const [range, setRange] = useState<RangeKey>("24H");
+  const [mode, setMode] = useState<ChartMode>("area");
 
   const filtered = useMemo(() => {
-    if (!points || points.length === 0) return [];
-    const now = points[points.length - 1].ts;
+    const base: EquityPoint[] = [...(points || [])];
+
+    // Selalu tambahkan titik live terbaru jika belum terekam agar grafik selalu up-to-date
+    if (liveKpi && liveKpi.isSynced) {
+      const now = Date.now();
+      const last = base[base.length - 1];
+      if (!last) {
+        base.push(
+          {
+            ts: now - 60_000,
+            totalVal: liveKpi.totalVal,
+            netProfit: liveKpi.netProfit,
+            saldo: liveKpi.saldo,
+            assetVal: liveKpi.assetVal,
+          },
+          {
+            ts: now,
+            totalVal: liveKpi.totalVal,
+            netProfit: liveKpi.netProfit,
+            saldo: liveKpi.saldo,
+            assetVal: liveKpi.assetVal,
+          }
+        );
+      } else if (base.length === 1) {
+        base.unshift({ ...last, ts: last.ts - 60_000 });
+      } else if (now - last.ts >= 10_000) {
+        base.push({
+          ts: now,
+          totalVal: liveKpi.totalVal,
+          netProfit: liveKpi.netProfit,
+          saldo: liveKpi.saldo,
+          assetVal: liveKpi.assetVal,
+        });
+      }
+    }
+
+    if (base.length === 0) return [];
+    const latestTs = base[base.length - 1].ts;
     const cutoff =
       range === "1H"
-        ? now - 3_600_000
+        ? latestTs - 3_600_000
         : range === "6H"
-          ? now - 6 * 3_600_000
-          : now - 24 * 3_600_000;
-    const slice = points.filter((p) => p.ts >= cutoff);
-    const list = slice.length >= 2 ? slice : points.slice(-Math.max(2, slice.length));
+          ? latestTs - 6 * 3_600_000
+          : latestTs - 24 * 3_600_000;
+    const slice = base.filter((p) => p.ts >= cutoff);
+    const list = slice.length >= 2 ? slice : base.slice(-Math.max(2, slice.length));
     return list.map((p) => ({
       ...p,
       timeLabel: formatClock(p.ts),
     }));
-  }, [points, range]);
+  }, [points, liveKpi, range]);
 
   const activeMeta = METRIC_META[metric];
 
@@ -91,7 +145,7 @@ export function EquityChart({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-[var(--bg)] p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-line bg-[var(--bg)] p-1">
           {(Object.keys(METRIC_META) as MetricKey[]).map((key) => {
             const active = metric === key;
             return (
@@ -100,9 +154,9 @@ export function EquityChart({
                 type="button"
                 onClick={() => setMetric(key)}
                 className={cn(
-                  "min-h-[32px] rounded-md px-2.5 text-xs font-medium transition-colors duration-150",
+                  "min-h-[32px] rounded-lg px-2.5 text-xs font-semibold transition-colors duration-150",
                   active
-                    ? "bg-[var(--surface-2)] text-ink"
+                    ? "bg-[var(--surface-1)] text-ink shadow-sm"
                     : "text-muted hover:text-ink"
                 )}
               >
@@ -112,7 +166,7 @@ export function EquityChart({
           })}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           {deltaStats && (
             <span
               className={cn(
@@ -122,19 +176,38 @@ export function EquityChart({
             >
               {deltaStats.diff >= 0 ? "+" : ""}
               {formatRp(deltaStats.diff, masked)} ({deltaStats.pct >= 0 ? "+" : ""}
-              {deltaStats.pct.toFixed(1)}%)
+              {deltaStats.pct.toFixed(2)}%)
             </span>
           )}
-          <div className="flex items-center gap-1 rounded-lg border border-line bg-[var(--bg)] p-1">
+
+          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-[var(--bg)] p-0.5">
+            {(["area", "line"] as ChartMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={cn(
+                  "min-h-[28px] rounded-md px-2 text-[11px] font-semibold capitalize transition-colors",
+                  mode === m
+                    ? "bg-[var(--surface-1)] text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                )}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-[var(--bg)] p-0.5">
             {(["1H", "6H", "24H"] as RangeKey[]).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRange(r)}
                 className={cn(
-                  "num min-h-[28px] rounded-md px-2 text-[11px] font-medium transition-colors duration-150",
+                  "num min-h-[28px] rounded-md px-2 text-[11px] font-semibold transition-colors",
                   range === r
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
                     : "text-muted hover:text-ink"
                 )}
               >
@@ -146,77 +219,119 @@ export function EquityChart({
       </div>
 
       {filtered.length < 2 ? (
-        <div className="flex h-[240px] flex-col items-center justify-center rounded-xl border border-dashed border-line bg-[var(--bg)]/60 px-4 text-center">
+        <div className="flex h-[250px] flex-col items-center justify-center rounded-xl border border-dashed border-line bg-[var(--bg)] px-4 text-center">
           <p className="text-sm font-medium text-ink">
-            Menunggu titik histori grafik equity
+            Menunggu data live dari bot Roblox
           </p>
           <p className="mt-1 max-w-sm text-xs text-muted">
-            Grafik terisi otomatis setiap script Lua mengirim snapshot ke Upstash
-            Redis (minimal 2 titik).
+            Grafik otomatis tampil segera setelah snapshot pertama diterima
+            Upstash Redis.
           </p>
         </div>
       ) : (
-        <ChartContainer config={chartConfig} className="h-[248px] w-full">
-          <AreaChart
-            data={filtered}
-            margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
-          >
-            <defs>
-              <linearGradient
-                id={activeMeta.strokeId}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <stop
-                  offset="5%"
-                  stopColor={activeMeta.color}
-                  stopOpacity={0.32}
-                />
-                <stop
-                  offset="95%"
-                  stopColor={activeMeta.color}
-                  stopOpacity={0.01}
-                />
-              </linearGradient>
-            </defs>
-            <CartesianGrid vertical={false} strokeDasharray="3 4" />
-            <XAxis
-              dataKey="timeLabel"
-              tickLine={false}
-              axisLine={false}
-              tickMargin={8}
-              minTickGap={28}
-              fontSize={11}
-            />
-            <YAxis
-              tickLine={false}
-              axisLine={false}
-              width={64}
-              fontSize={11}
-              domain={["auto", "auto"]}
-              tickFormatter={(v) => (masked ? "••" : formatRp(Number(v)))}
-            />
-            <ChartTooltip
-              content={
-                <ChartTooltipContent
-                  valueFormatter={(v) => formatRp(v, masked)}
-                  labelFormatter={(l) => `Pukul ${l}`}
-                />
-              }
-            />
-            <Area
-              type="monotone"
-              dataKey={metric}
-              stroke={activeMeta.color}
-              strokeWidth={2}
-              fill={`url(#${activeMeta.strokeId})`}
-              isAnimationActive={false}
-              dot={false}
-              activeDot={{ r: 4, fill: activeMeta.color, strokeWidth: 0 }}
-            />
-          </AreaChart>
+        <ChartContainer config={chartConfig} height={252}>
+          {mode === "area" ? (
+            <AreaChart
+              data={filtered}
+              margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+            >
+              <defs>
+                <linearGradient
+                  id={activeMeta.strokeId}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop
+                    offset="5%"
+                    stopColor={activeMeta.color}
+                    stopOpacity={0.28}
+                  />
+                  <stop
+                    offset="95%"
+                    stopColor={activeMeta.color}
+                    stopOpacity={0.02}
+                  />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} strokeDasharray="3 4" />
+              <XAxis
+                dataKey="timeLabel"
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                minTickGap={28}
+                fontSize={11}
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                width={68}
+                fontSize={11}
+                domain={["auto", "auto"]}
+                tickFormatter={(v) => (masked ? "••" : formatRp(Number(v)))}
+              />
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    valueFormatter={(v) => formatRp(v, masked)}
+                    labelFormatter={(l) => `Pukul ${l}`}
+                  />
+                }
+              />
+              <Area
+                type="monotone"
+                dataKey={metric}
+                stroke={activeMeta.color}
+                strokeWidth={2.4}
+                fill={`url(#${activeMeta.strokeId})`}
+                isAnimationActive={false}
+                dot={{ r: 2.5, fill: activeMeta.color, strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: activeMeta.color, strokeWidth: 0 }}
+              />
+            </AreaChart>
+          ) : (
+            <LineChart
+              data={filtered}
+              margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+            >
+              <CartesianGrid vertical={false} strokeDasharray="3 4" />
+              <XAxis
+                dataKey="timeLabel"
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                minTickGap={28}
+                fontSize={11}
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                width={68}
+                fontSize={11}
+                domain={["auto", "auto"]}
+                tickFormatter={(v) => (masked ? "••" : formatRp(Number(v)))}
+              />
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    valueFormatter={(v) => formatRp(v, masked)}
+                    labelFormatter={(l) => `Pukul ${l}`}
+                  />
+                }
+              />
+              <Line
+                type="monotone"
+                dataKey={metric}
+                stroke={activeMeta.color}
+                strokeWidth={2.4}
+                isAnimationActive={false}
+                dot={{ r: 3, fill: activeMeta.color, strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: activeMeta.color, strokeWidth: 0 }}
+              />
+            </LineChart>
+          )}
         </ChartContainer>
       )}
     </div>

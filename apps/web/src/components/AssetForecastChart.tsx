@@ -57,7 +57,7 @@ export function AssetForecastChart({ asset }: { asset: MarketAsset }) {
         : "var(--info)";
 
   return (
-    <ChartContainer config={chartConfig} className="h-[210px] w-full">
+    <ChartContainer config={chartConfig} height={214}>
       <ComposedChart data={data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid vertical={false} strokeDasharray="3 4" />
         <XAxis

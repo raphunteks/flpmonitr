@@ -72,7 +72,7 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
     redis.set(KEYS.state(accountId), stored),
   ]);
 
-  // Catat titik equity curve (maks 288 titik ~ 24 jam jika throttle 3 menit / perubahan signifikan)
+  // Catat titik equity curve (throttle 30 detik / perubahan >= 0.1%, maks 480 titik ~ 4-24 jam)
   if (payload.kpi.isSynced && payload.kpi.totalVal >= 0) {
     const latestRaw = await redis.lindex(KEYS.equity(accountId), -1);
     const latest = parseJsonItem<EquityPoint>(latestRaw);
@@ -82,7 +82,7 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
         ? Math.abs(payload.kpi.totalVal - latest.totalVal) / latest.totalVal
         : 1;
 
-    if (!latest || elapsedMs >= 180_000 || pctDelta >= 0.003) {
+    if (!latest || elapsedMs >= 30_000 || pctDelta >= 0.001) {
       const pt: EquityPoint = {
         ts: now,
         totalVal: payload.kpi.totalVal,
@@ -91,7 +91,7 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
         assetVal: payload.kpi.assetVal,
       };
       await redis.rpush(KEYS.equity(accountId), JSON.stringify(pt));
-      await redis.ltrim(KEYS.equity(accountId), -288, -1);
+      await redis.ltrim(KEYS.equity(accountId), -480, -1);
     }
   }
 
@@ -163,7 +163,7 @@ export async function getAccountDetail(accountIdRaw: string): Promise<{
 
   const [stateRaw, equityRaw, cmdRaw, recRaw] = await Promise.all([
     redis.get(KEYS.state(accountId)),
-    redis.lrange(KEYS.equity(accountId), -288, -1),
+    redis.lrange(KEYS.equity(accountId), -480, -1),
     redis.lrange(KEYS.cmd(accountId), 0, 19),
     redis.lrange(KEYS.receipts(accountId), 0, 19),
   ]);

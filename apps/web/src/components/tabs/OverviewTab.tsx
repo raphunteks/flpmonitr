@@ -21,6 +21,12 @@ import {
   type StoredAccountState,
 } from "@flop/shared";
 import { EquityChart } from "@/components/EquityChart";
+import {
+  HealthRadialChart,
+  HoldingsPnlBarChart,
+  MarketMomentumBarChart,
+  PortfolioPieChart,
+} from "@/components/OverviewCharts";
 import { cn } from "@/lib/utils";
 
 export function OverviewTab({
@@ -105,7 +111,7 @@ export function OverviewTab({
           </div>
 
           <div className="pt-4">
-            <EquityChart points={equity} masked={masked} />
+            <EquityChart points={equity} liveKpi={kpi} masked={masked} />
           </div>
         </section>
 
@@ -244,6 +250,21 @@ export function OverviewTab({
             </button>
           </div>
         </aside>
+      </div>
+
+      {/* Full Shadcn Analytics Suite: Donut Alokasi, Bar PnL, Bar Momentum Pasar, & Radial Health */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <PortfolioPieChart
+          holdings={state?.holdings ?? []}
+          saldo={kpi?.saldo ?? 0}
+          masked={masked}
+        />
+        <HoldingsPnlBarChart
+          holdings={state?.holdings ?? []}
+          masked={masked}
+        />
+        <MarketMomentumBarChart market={state?.market ?? []} />
+        <HealthRadialChart kpi={kpi} hermes={state?.hermes} />
       </div>
 
       {/* Multi-Account Aggregate Bar (always useful when running 1+ Roblox accounts) */}
