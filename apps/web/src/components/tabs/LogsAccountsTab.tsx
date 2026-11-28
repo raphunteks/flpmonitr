@@ -74,7 +74,7 @@ export function LogsAccountsTab({
             Kesehatan Akun Terhubung ({accounts.length})
           </h2>
           <span className="text-xs text-muted">
-            Otomatis OFFLINE jika tidak ping &gt; 45 detik
+            Otomatis OFFLINE jika tidak ping &gt; 2 menit (mode hemat kuota)
           </span>
         </div>
 

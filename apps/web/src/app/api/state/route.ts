@@ -4,7 +4,7 @@ import {
   getShareSignalsToken,
   isAdminAuthenticated,
 } from "@/lib/auth";
-import { getAccountDetail, listAccountsOverview } from "@/lib/redis";
+import { getStateBundle } from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
 
@@ -20,29 +20,20 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const requestedId = url.searchParams.get("accountId");
-    const accounts = await listAccountsOverview();
-    const activeAccountId =
-      requestedId && accounts.some((a) => a.accountId === requestedId)
-        ? requestedId
-        : accounts[0]?.accountId ?? null;
-
-    const detail = activeAccountId
-      ? await getAccountDetail(activeAccountId)
-      : { state: null, equity: [], pendingCommands: [], receipts: [] };
-
-    const botKey = getBotIngestKey();
+    const force = url.searchParams.get("force") === "1";
+    const bundle = await getStateBundle(requestedId, force);
 
     return NextResponse.json({
       ok: true,
       serverTime: Date.now(),
-      accounts,
-      activeAccountId,
-      state: detail.state,
-      equity: detail.equity,
-      pendingCommands: detail.pendingCommands,
-      receipts: detail.receipts,
+      accounts: bundle.accounts,
+      activeAccountId: bundle.activeAccountId,
+      state: bundle.state,
+      equity: bundle.equity,
+      pendingCommands: bundle.pendingCommands,
+      receipts: bundle.receipts,
       shareToken: getShareSignalsToken(),
-      botKey,
+      botKey: getBotIngestKey(),
     });
   } catch (err) {
     return NextResponse.json(

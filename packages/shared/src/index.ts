@@ -239,5 +239,5 @@ export function formatRelativeAge(tsMs: number, nowMs = Date.now()): string {
 }
 
 export function isAccountOnline(lastSeenAt: number, nowMs = Date.now()): boolean {
-  return nowMs - lastSeenAt < 45_000;
+  return nowMs - lastSeenAt < 120_000;
 }

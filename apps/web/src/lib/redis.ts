@@ -11,6 +11,31 @@ import {
 
 let cachedRedis: Redis | null = null;
 
+// In-memory warm-instance caches untuk memangkas Upstash Redis commands ~75-85% di Free Tier
+const registeredAccounts = new Set<string>();
+const lastEquityMeta = new Map<string, { ts: number; totalVal: number }>();
+
+interface StateBundle {
+  accounts: AccountOverviewItem[];
+  activeAccountId: string | null;
+  state: StoredAccountState | null;
+  equity: EquityPoint[];
+  pendingCommands: RemoteCommand[];
+  receipts: CommandReceipt[];
+}
+
+const STATE_CACHE_TTL_MS = 15_000;
+const stateBundleCache = new Map<string, { expiresAt: number; data: StateBundle }>();
+let publicSignalsCache: {
+  expiresAt: number;
+  data: Awaited<ReturnType<typeof fetchPublicSignalsFresh>>;
+} | null = null;
+
+function invalidateCaches() {
+  stateBundleCache.clear();
+  publicSignalsCache = null;
+}
+
 export function getRedis(): Redis {
   if (cachedRedis) return cachedRedis;
   const url =
@@ -66,23 +91,29 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
     lastSeenAt: now,
   };
 
-  // Simpan state + daftarkan accountId
-  await Promise.all([
-    redis.sadd(KEYS.accounts, accountId),
-    redis.set(KEYS.state(accountId), stored),
-  ]);
+  // Pipeline 1x HTTP ke Upstash: simpan state + (sadd hanya jika belum di cache) + ambil pending commands
+  const pipe = redis.pipeline();
+  if (!registeredAccounts.has(accountId)) {
+    pipe.sadd(KEYS.accounts, accountId);
+    registeredAccounts.add(accountId);
+  }
+  pipe.set(KEYS.state(accountId), stored);
 
-  // Catat titik equity curve (throttle 30 detik / perubahan >= 0.1%, maks 480 titik ~ 4-24 jam)
+  if (payload.commandReceipts && payload.commandReceipts.length > 0) {
+    const serialized = payload.commandReceipts.map((r) => JSON.stringify(r));
+    pipe.lpush(KEYS.receipts(accountId), ...serialized);
+    pipe.ltrim(KEYS.receipts(accountId), 0, 24);
+  }
+
+  // Equity throttle hemat kuota: 90 detik atau perubahan >= 0.3% (tanpa LINDEX ekstra saat warm!)
   if (payload.kpi.isSynced && payload.kpi.totalVal >= 0) {
-    const latestRaw = await redis.lindex(KEYS.equity(accountId), -1);
-    const latest = parseJsonItem<EquityPoint>(latestRaw);
-    const elapsedMs = latest ? now - latest.ts : Infinity;
+    const mem = lastEquityMeta.get(accountId);
+    const elapsedMs = mem ? now - mem.ts : Infinity;
     const pctDelta =
-      latest && latest.totalVal > 0
-        ? Math.abs(payload.kpi.totalVal - latest.totalVal) / latest.totalVal
+      mem && mem.totalVal > 0
+        ? Math.abs(payload.kpi.totalVal - mem.totalVal) / mem.totalVal
         : 1;
-
-    if (!latest || elapsedMs >= 30_000 || pctDelta >= 0.001) {
+    if (!mem || elapsedMs >= 90_000 || pctDelta >= 0.003) {
       const pt: EquityPoint = {
         ts: now,
         totalVal: payload.kpi.totalVal,
@@ -90,22 +121,18 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
         saldo: payload.kpi.saldo,
         assetVal: payload.kpi.assetVal,
       };
-      await redis.rpush(KEYS.equity(accountId), JSON.stringify(pt));
-      await redis.ltrim(KEYS.equity(accountId), -480, -1);
+      pipe.rpush(KEYS.equity(accountId), JSON.stringify(pt));
+      pipe.ltrim(KEYS.equity(accountId), -320, -1);
+      lastEquityMeta.set(accountId, { ts: now, totalVal: payload.kpi.totalVal });
     }
   }
 
-  // Simpan bukti eksekusi perintah remote dari Roblox (jika ada)
-  if (payload.commandReceipts && payload.commandReceipts.length > 0) {
-    const serialized = payload.commandReceipts.map((r) => JSON.stringify(r));
-    await redis.lpush(KEYS.receipts(accountId), ...serialized);
-    await redis.ltrim(KEYS.receipts(accountId), 0, 24);
-  }
+  pipe.lrange(KEYS.cmd(accountId), 0, 19);
+  const results = await pipe.exec<unknown[]>();
+  const rawCmds = (results[results.length - 1] as unknown[]) || [];
 
-  // Ambil & kosongkan antrean command pending untuk accountId ini
-  const rawCmds = await redis.lrange(KEYS.cmd(accountId), 0, 19);
   const commands: RemoteCommand[] = [];
-  if (rawCmds.length > 0) {
+  if (Array.isArray(rawCmds) && rawCmds.length > 0) {
     await redis.ltrim(KEYS.cmd(accountId), rawCmds.length, -1);
     for (const item of rawCmds) {
       const parsed = parseJsonItem<RemoteCommand>(item);
@@ -113,24 +140,30 @@ export async function saveAccountSnapshot(payload: IngestPayload): Promise<{
     }
   }
 
+  invalidateCaches();
   return { accountId, lastSeenAt: now, commands };
 }
 
-export async function listAccountsOverview(): Promise<AccountOverviewItem[]> {
+async function fetchAllAccountsWithStates(): Promise<{
+  accounts: AccountOverviewItem[];
+  stateMap: Map<string, StoredAccountState>;
+}> {
   const redis = getRedis();
   const ids = await redis.smembers(KEYS.accounts);
-  if (!ids || ids.length === 0) return [];
+  const stateMap = new Map<string, StoredAccountState>();
+  if (!ids || ids.length === 0) return { accounts: [], stateMap };
 
   const states = await redis.mget<Array<StoredAccountState | null>>(
     ...ids.map((id) => KEYS.state(id))
   );
   const now = Date.now();
-  const list: AccountOverviewItem[] = [];
+  const accounts: AccountOverviewItem[] = [];
 
   for (let i = 0; i < ids.length; i++) {
     const st = parseJsonItem<StoredAccountState>(states[i]);
     if (!st) continue;
-    list.push({
+    stateMap.set(st.accountId, st);
+    accounts.push({
       accountId: st.accountId,
       displayName: st.displayName,
       lastSeenAt: st.lastSeenAt,
@@ -145,55 +178,84 @@ export async function listAccountsOverview(): Promise<AccountOverviewItem[]> {
     });
   }
 
-  list.sort((a, b) => {
+  accounts.sort((a, b) => {
     if (a.online !== b.online) return a.online ? -1 : 1;
     return b.lastSeenAt - a.lastSeenAt;
   });
-  return list;
+  return { accounts, stateMap };
 }
 
-export async function getAccountDetail(accountIdRaw: string): Promise<{
-  state: StoredAccountState | null;
-  equity: EquityPoint[];
-  pendingCommands: RemoteCommand[];
-  receipts: CommandReceipt[];
-}> {
-  const redis = getRedis();
-  const accountId = sanitizeAccountId(accountIdRaw);
+export async function getStateBundle(
+  requestedId: string | null,
+  bypassCache = false
+): Promise<StateBundle> {
+  const cacheKey = requestedId ? sanitizeAccountId(requestedId) : "__default__";
+  const now = Date.now();
+  if (!bypassCache) {
+    const hit = stateBundleCache.get(cacheKey);
+    if (hit && hit.expiresAt > now) return hit.data;
+  }
 
-  const [stateRaw, equityRaw, cmdRaw, recRaw] = await Promise.all([
-    redis.get(KEYS.state(accountId)),
-    redis.lrange(KEYS.equity(accountId), -480, -1),
-    redis.lrange(KEYS.cmd(accountId), 0, 19),
-    redis.lrange(KEYS.receipts(accountId), 0, 19),
-  ]);
+  const { accounts, stateMap } = await fetchAllAccountsWithStates();
+  const activeAccountId =
+    requestedId && accounts.some((a) => a.accountId === requestedId)
+      ? requestedId
+      : accounts[0]?.accountId ?? null;
 
-  const state = parseJsonItem<StoredAccountState>(stateRaw);
-  const equity = (equityRaw || [])
-    .map((x) => parseJsonItem<EquityPoint>(x))
-    .filter((x): x is EquityPoint => x !== null);
-  const pendingCommands = (cmdRaw || [])
-    .map((x) => parseJsonItem<RemoteCommand>(x))
-    .filter((x): x is RemoteCommand => x !== null);
-  const receipts = (recRaw || [])
-    .map((x) => parseJsonItem<CommandReceipt>(x))
-    .filter((x): x is CommandReceipt => x !== null);
+  let equity: EquityPoint[] = [];
+  let pendingCommands: RemoteCommand[] = [];
+  let receipts: CommandReceipt[] = [];
 
-  return { state, equity, pendingCommands, receipts };
+  if (activeAccountId) {
+    const redis = getRedis();
+    // 1 pipeline saja untuk equity + cmd + receipts (state sudah didapat dari mget -> 0 double-read!)
+    const pipe = redis.pipeline();
+    pipe.lrange(KEYS.equity(activeAccountId), -320, -1);
+    pipe.lrange(KEYS.cmd(activeAccountId), 0, 19);
+    pipe.lrange(KEYS.receipts(activeAccountId), 0, 19);
+    const [eqRaw, cmdRaw, recRaw] = await pipe.exec<[unknown[], unknown[], unknown[]]>();
+
+    equity = (eqRaw || [])
+      .map((x) => parseJsonItem<EquityPoint>(x))
+      .filter((x): x is EquityPoint => x !== null);
+    pendingCommands = (cmdRaw || [])
+      .map((x) => parseJsonItem<RemoteCommand>(x))
+      .filter((x): x is RemoteCommand => x !== null);
+    receipts = (recRaw || [])
+      .map((x) => parseJsonItem<CommandReceipt>(x))
+      .filter((x): x is CommandReceipt => x !== null);
+  }
+
+  const bundle: StateBundle = {
+    accounts,
+    activeAccountId,
+    state: activeAccountId ? stateMap.get(activeAccountId) ?? null : null,
+    equity,
+    pendingCommands,
+    receipts,
+  };
+  stateBundleCache.set(cacheKey, {
+    expiresAt: now + STATE_CACHE_TTL_MS,
+    data: bundle,
+  });
+  return bundle;
 }
 
 export async function enqueueCommand(cmd: RemoteCommand): Promise<void> {
   const redis = getRedis();
   const accountId = sanitizeAccountId(cmd.accountId);
-  await redis.rpush(KEYS.cmd(accountId), JSON.stringify({ ...cmd, accountId }));
-  await redis.ltrim(KEYS.cmd(accountId), -20, -1);
+  const pipe = redis.pipeline();
+  pipe.rpush(KEYS.cmd(accountId), JSON.stringify({ ...cmd, accountId }));
+  pipe.ltrim(KEYS.cmd(accountId), -20, -1);
+  await pipe.exec();
+  invalidateCaches();
 }
 
-export async function getPublicSignalsSnapshot() {
-  const accounts = await listAccountsOverview();
+async function fetchPublicSignalsFresh() {
+  const { accounts, stateMap } = await fetchAllAccountsWithStates();
   if (accounts.length === 0) return null;
   const best = accounts[0];
-  const { state } = await getAccountDetail(best.accountId);
+  const state = stateMap.get(best.accountId);
   if (!state) return null;
 
   return {
@@ -205,4 +267,14 @@ export async function getPublicSignalsSnapshot() {
     news: state.news,
     hermes: state.hermes,
   };
+}
+
+export async function getPublicSignalsSnapshot() {
+  const now = Date.now();
+  if (publicSignalsCache && publicSignalsCache.expiresAt > now) {
+    return publicSignalsCache.data;
+  }
+  const data = await fetchPublicSignalsFresh();
+  publicSignalsCache = { expiresAt: now + STATE_CACHE_TTL_MS, data };
+  return data;
 }

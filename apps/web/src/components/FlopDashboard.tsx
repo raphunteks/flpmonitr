@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Radio,
@@ -11,6 +11,7 @@ import {
   EyeOff,
   LogOut,
   ChevronDown,
+  RefreshCw,
 } from "lucide-react";
 import {
   formatRelativeAge,
@@ -63,16 +64,24 @@ export function FlopDashboard() {
   const [toast, setToast] = useState<{ ok: boolean; msg: string } | null>(null);
   const [origin, setOrigin] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [refreshing, setRefreshing] = useState(false);
+  const fastPollLeftRef = useRef(0);
 
   useEffect(() => {
     setOrigin(window.location.origin);
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    const id = setInterval(() => {
+      if (!document.hidden) setNowMs(Date.now());
+    }, 1000);
     return () => clearInterval(id);
   }, []);
 
-  const fetchState = useCallback(async (targetId: string | null) => {
+  const fetchState = useCallback(async (targetId: string | null, force = false) => {
+    if (force) setRefreshing(true);
     try {
-      const qs = targetId ? `?accountId=${encodeURIComponent(targetId)}` : "";
+      const params = new URLSearchParams();
+      if (targetId) params.set("accountId", targetId);
+      if (force) params.set("force", "1");
+      const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/state${qs}`, { cache: "no-store" });
       if (res.status === 401) {
         window.location.reload();
@@ -87,13 +96,42 @@ export function FlopDashboard() {
       }
     } catch {
       /* transient poll failure */
+    } finally {
+      if (force) setRefreshing(false);
     }
   }, []);
 
+  // Eco Polling (hemat kuota Vercel/Upstash): 15d normal, 0 request saat tab hidden, 5d sementara sesaat setelah kirim command!
   useEffect(() => {
-    fetchState(accountId);
-    const timer = setInterval(() => fetchState(accountId), 4000);
-    return () => clearInterval(timer);
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const schedule = () => {
+      if (!alive) return;
+      const delay = fastPollLeftRef.current > 0 ? 5000 : 15000;
+      timer = setTimeout(async () => {
+        if (!alive) return;
+        if (!document.hidden) {
+          if (fastPollLeftRef.current > 0) fastPollLeftRef.current -= 1;
+          await fetchState(accountId, false);
+        }
+        schedule();
+      }, delay);
+    };
+
+    fetchState(accountId, false);
+    schedule();
+
+    const onVis = () => {
+      if (!document.hidden && alive) fetchState(accountId, false);
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [accountId, fetchState]);
 
   async function sendCommand(
@@ -111,11 +149,12 @@ export function FlopDashboard() {
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
       if (res.ok && json.ok) {
+        fastPollLeftRef.current = 4; // fast-poll 5d x 4x agar receipt eksekusi cepat muncul
         setToast({
           ok: true,
           msg: `Perintah ${type} masuk antrean — menunggu ping Lua.`,
         });
-        fetchState(target);
+        fetchState(target, true);
       } else {
         setToast({ ok: false, msg: json.error || "Gagal mengirim perintah." });
       }
@@ -196,6 +235,15 @@ export function FlopDashboard() {
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-2.5 h-4 w-4 text-muted" />
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => fetchState(accountId, true)}
+              aria-label="Refresh data sekarang"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-[var(--surface-1)] text-muted transition-colors hover:text-[var(--accent)]"
+            >
+              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
+            </button>
 
             <button
               type="button"

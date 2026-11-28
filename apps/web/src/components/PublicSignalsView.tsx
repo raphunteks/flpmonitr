@@ -52,10 +52,17 @@ export function PublicSignalsView({ token }: { token: string }) {
       }
     }
     load();
-    const timer = setInterval(load, 5000);
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 20000);
+    const onVis = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       active = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [token]);
 
